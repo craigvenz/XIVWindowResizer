@@ -1,5 +1,6 @@
 using FFXIVClientStructs.FFXIV.Client.Graphics.Kernel;
 using System;
+using System.Collections.Generic;
 using System.Drawing;
 using System.Runtime.InteropServices;
 using XIVWindowResizer.Enums;
@@ -23,7 +24,24 @@ public unsafe class WindowSizeHelper
     [DllImport("user32.dll", EntryPoint = "GetWindowLong")]
     static extern IntPtr GetWindowLongPtr(IntPtr hWnd, int nIndex);
 
+    [DllImport("user32.dll", SetLastError = true)]
+    static extern bool GetWindowRect(IntPtr hWnd, out Rect lpRect);
+
+    [DllImport("user32.dll")]
+    static extern IntPtr MonitorFromWindow(IntPtr hwnd, uint dwFlags);
+
+    [DllImport("user32.dll", CharSet = CharSet.Auto)]
+    static extern bool GetMonitorInfo(IntPtr hMonitor, ref MonitorInfo lpmi);
+
+    private const uint MONITOR_DEFAULTTONEAREST = 2;
+
     private IntPtr _gameWindowHandle = IntPtr.Zero;
+
+    // The game applies the requested resolution change asynchronously, and Windows may
+    // re-assign the window to whichever monitor holds the biggest slice of the new rect,
+    // so the recenter has to happen on later frames — twice, to also beat any late move.
+    private IntPtr _anchorMonitor = IntPtr.Zero;
+    private readonly Queue<long> _repositionDeadlines = new();
 
     public WindowSizeHelper(WindowSearchHelper windowSearchHelper)
     {
@@ -38,6 +56,11 @@ public unsafe class WindowSizeHelper
             if (_gameWindowHandle == IntPtr.Zero)
                 throw new Exception("Unable to find window handle");
         }
+
+        _anchorMonitor = MonitorFromWindow(_gameWindowHandle, MONITOR_DEFAULTTONEAREST);
+        _repositionDeadlines.Clear();
+        _repositionDeadlines.Enqueue(Environment.TickCount64 + 250);
+        _repositionDeadlines.Enqueue(Environment.TickCount64 + 1200);
 
         //Tell the game to update resolution
         Device* dev = Device.Instance();
@@ -61,6 +84,40 @@ public unsafe class WindowSizeHelper
         Device* dev = Device.Instance();
         return new Size((int)dev->Width, (int)dev->Height);
     }
+
+    /// <summary>
+    /// Call once per framework tick. After a resize, re-centers the window on the monitor
+    /// it occupied before the resize, so oversized windows don't jump to another display.
+    /// </summary>
+    public void ProcessPendingReposition()
+    {
+        if (_repositionDeadlines.Count == 0 || _anchorMonitor == IntPtr.Zero || _gameWindowHandle == IntPtr.Zero)
+            return;
+
+        if (Environment.TickCount64 < _repositionDeadlines.Peek())
+            return;
+
+        _repositionDeadlines.Dequeue();
+
+        MonitorInfo monitorInfo = new() { Size = Marshal.SizeOf<MonitorInfo>() };
+        if (!GetMonitorInfo(_anchorMonitor, ref monitorInfo) || !GetWindowRect(_gameWindowHandle, out Rect windowRect))
+            return;
+
+        int x = monitorInfo.Monitor.Left + (monitorInfo.Monitor.Width - windowRect.Width) / 2;
+        int y = monitorInfo.Monitor.Top + (monitorInfo.Monitor.Height - windowRect.Height) / 2;
+
+        SetWindowPos(_gameWindowHandle, IntPtr.Zero, x, y, 0, 0,
+            (uint)(SetWindowPosFlags.SWP_NOSIZE | SetWindowPosFlags.SWP_NOZORDER | SetWindowPosFlags.SWP_NOACTIVATE));
+    }
+}
+
+[StructLayout(LayoutKind.Sequential)]
+public struct MonitorInfo
+{
+    public int Size;
+    public Rect Monitor;
+    public Rect WorkArea;
+    public uint Flags;
 }
 
 //The following code was taken from http://pinvoke.net

@@ -6,4 +6,5 @@ public class Configuration : IPluginConfiguration
 {
     public int Version { get; set; } = 0;
     public bool OpenAutomaticallyInGPose { get; set; } = true;
+    public bool KeepOnSameMonitor { get; set; } = true;
 }

@@ -69,6 +69,9 @@ public sealed class Plugin : IDalamudPlugin
 
     private void OnFrameworkUpdate(IFramework framework)
     {
+        if (_config.KeepOnSameMonitor)
+            _windowSizeHelper.ProcessPendingReposition();
+
         bool current = _clientState.IsGPosing;
         if (current && !_lastGposeState && _config.OpenAutomaticallyInGPose)
             _gposeWindow.IsOpen = true;

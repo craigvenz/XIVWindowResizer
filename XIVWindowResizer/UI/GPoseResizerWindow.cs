@@ -62,6 +62,13 @@ public class GPoseResizerWindow : Window
             _config.OpenAutomaticallyInGPose = openAuto;
             _saveConfig();
         }
+
+        bool keepOnMonitor = _config.KeepOnSameMonitor;
+        if (ImGui.Checkbox("Keep window centered on same monitor", ref keepOnMonitor))
+        {
+            _config.KeepOnSameMonitor = keepOnMonitor;
+            _saveConfig();
+        }
     }
 
     private void ApplyScale(float scale)
